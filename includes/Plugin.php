@@ -405,6 +405,30 @@ class Plugin
         return (int) (new \WP_Query($args))->found_posts;
     }
 
+    /** @return int[] id di tutte le risposte di una nota */
+    public static function reply_ids(int $note): array
+    {
+        return array_map('intval', get_posts(['post_type' => self::REPLY, 'post_parent' => $note, 'post_status' => 'any', 'posts_per_page' => -1, 'fields' => 'ids']));
+    }
+
+    /** Elimina per sempre una nota con le sue risposte e lo screenshot. */
+    public static function delete_note(int $id): bool
+    {
+        $shot = (string) get_post_meta($id, '_dcn_shot', true);
+        foreach (self::reply_ids($id) as $rid) {
+            wp_delete_post($rid, true);
+        }
+        if (!wp_delete_post($id, true)) {
+            return false;
+        }
+        $file = trailingslashit(wp_get_upload_dir()['basedir']) . $shot;
+        if ($shot !== '' && is_file($file)) {
+            wp_delete_file($file);
+        }
+
+        return true;
+    }
+
     public static function normalize_path(string $path): string
     {
         $path = (string) wp_parse_url($path, PHP_URL_PATH);

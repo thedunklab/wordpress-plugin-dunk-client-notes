@@ -51,7 +51,8 @@
             credentials: 'same-origin',
         })
         const json = await res.json().catch(() => ({}))
-        if (res.status === 401 || res.status === 403) throw new Error('Richiesta rifiutata: la sessione potrebbe essere scaduta. Ricarica la pagina e accedi di nuovo.')
+        // un rifiuto del plugin («dcn_…») ha già il suo messaggio; gli altri 401/403 sono di solito la sessione scaduta
+        if ((res.status === 401 || res.status === 403) && !String(json.code || '').startsWith('dcn_')) throw new Error('Richiesta rifiutata: la sessione potrebbe essere scaduta. Ricarica la pagina e accedi di nuovo.')
         if (!res.ok) throw new Error(json.message || 'Errore di rete')
         return json
     }
@@ -62,6 +63,7 @@
     // chiavi per correggere ciò che si è scritto da questo browser (id nota/risposta → chiave)
     const keys = () => { try { return JSON.parse(stored('dcn_keys') || '{}') } catch { return {} } }
     const saveKey = (id, key) => { if (!key) return; const k = keys(); k[id] = key; store('dcn_keys', JSON.stringify(k)) }
+    const dropKeys = (ids) => { const k = keys(); ids.forEach((id) => delete k[id]); store('dcn_keys', JSON.stringify(k)) }
     // memoria della sessione (sessionStorage): sopravvive al cambio di pagina, sparisce chiudendo la scheda
     const session = (k, v) => {
         try {
@@ -629,6 +631,42 @@
         return [txt, btn]
     }
 
+    /* eliminazione della propria nota (scritta da questo browser, anche per il team): solo finché è aperta e senza risposte di altri,
+     * che sparirebbero con lei. Si conferma scrivendo una parola scelta a caso. */
+    const WORDS = ['limone', 'balena', 'nuvola', 'martello', 'girasole', 'castello', 'lanterna', 'pinguino', 'tamburo', 'vulcano', 'zucchero', 'bussola', 'cometa', 'fragola', 'ombrello', 'scoiattolo', 'trattore', 'violino', 'aquilone', 'biscotto']
+    const canDelete = (n) => n.status === 'open' && !!keys()[n.id] && n.replies.every((r) => keys()[r.id])
+    const deleteBox = (n) => {
+        const word = WORDS[Math.floor(Math.random() * WORDS.length)]
+        const box = h('div', { class: 'delete-box' })
+        const ask = h('button', { class: 'link-btn danger', type: 'button', onclick: () => {
+            const same = () => input.value.trim().toLowerCase() === word
+            const input = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'aria-label': `Scrivi ${word} per confermare`, oninput: () => { ok.disabled = !same() } })
+            const ok = h('button', { class: 'btn danger', type: 'button', disabled: true, onclick: async () => {
+                if (!same()) return
+                ok.disabled = true
+                try {
+                    const mine = keys()
+                    const replies = Object.fromEntries(n.replies.map((r) => [r.id, mine[r.id]]))
+                    await api(`/notes/${n.id}/delete`, { method: 'POST', body: { key: mine[n.id], replies } })
+                    dropKeys([n.id, ...n.replies.map((r) => r.id)])
+                    setDraft(n.id, { text: '', tags: [], status: null })
+                    state.current = 0
+                    state.view = 'list'
+                    await load()
+                    toast(`Nota #${n.n} eliminata.`)
+                } catch (err) { toast(err.message); ok.disabled = !same() }
+            } }, 'Elimina')
+            box.replaceChildren(form({ class: 'form delete-form' },
+                h('b', {}, `Eliminare la nota #${n.n}?`),
+                h('p', { class: 'hint-txt' }, `Sparisce per sempre${n.replies.length ? ', con le tue risposte' : ''}${n.shot ? (n.replies.length ? ' e lo screenshot' : ', con lo screenshot') : ''}. Per confermare scrivi `, h('b', { class: 'word' }, word), '.'),
+                input,
+                h('div', { class: 'row' }, ok, h('button', { class: 'btn', type: 'button', onclick: () => { box.replaceWith(deleteBox(n)) } }, 'Annulla'))))
+            input.focus()
+        } }, 'Elimina nota')
+        box.append(ask)
+        return box
+    }
+
     /* cambio di stato (team): per «In lavorazione» e «Risolta» si scelgono le persone da avvisare via email e un messaggio facoltativo */
     const statusBox = (body, n) => {
         const row = h('div', { class: 'status-row' })
@@ -702,6 +740,7 @@
         } }, 'Rispondi')
         needs(send, text)
         body.append(form({ class: 'form reply-form' }, text, tags.el, send))
+        if (canDelete(n)) body.append(deleteBox(n))
     }
 
     /* ---------- nuova nota: scelta dell'elemento ---------- */

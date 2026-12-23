@@ -40,6 +40,9 @@ class Rest
         register_rest_route(self::NS, '/notes/(?P<id>\d+)/status', [
             ['methods' => 'POST', 'callback' => [self::class, 'status'], 'permission_callback' => static fn () => Plugin::enabled() && current_user_can('edit_posts')],
         ]);
+        register_rest_route(self::NS, '/notes/(?P<id>\d+)/delete', [
+            ['methods' => 'POST', 'callback' => [self::class, 'delete'], 'permission_callback' => [self::class, 'can_use']],
+        ]);
         register_rest_route(self::NS, '/items/(?P<id>\d+)', [
             ['methods' => 'POST', 'callback' => [self::class, 'edit'], 'permission_callback' => [self::class, 'can_use']],
         ]);
@@ -211,9 +214,7 @@ class Rest
         if (!$note || (get_post_meta($note->ID, '_dcn_status', true) ?: 'open') !== 'open') {
             return new \WP_Error('dcn_closed', 'Si può modificare solo finché la nota è aperta.', ['status' => 409]);
         }
-        $hash = (string) get_post_meta($post->ID, '_dcn_key', true);
-        $key  = (string) $r->get_param('key');
-        if (!self::is_team() && ($hash === '' || $key === '' || !hash_equals($hash, hash('sha256', $key)))) {
+        if (!self::is_team() && !self::owns($post->ID, $r->get_param('key'))) {
             return new \WP_Error('dcn_forbidden', 'Puoi modificare solo quello che hai scritto tu, dallo stesso browser.', ['status' => 403]);
         }
         if ($e = self::throttle()) {
@@ -232,6 +233,38 @@ class Rest
         update_post_meta($post->ID, '_dcn_edited', time());
 
         return new \WP_REST_Response(Plugin::format($note));
+    }
+
+    /**
+     * POST /notes/{id}/delete {key, replies: {id: chiave}} → elimina per sempre una nota scritta da chi la chiede (anche nel team:
+     * le note degli altri si eliminano solo dalla bacheca), finché è aperta e se non contiene risposte di altre persone.
+     */
+    public static function delete(\WP_REST_Request $r)
+    {
+        $note = get_post((int) $r['id']);
+        if (!$note || $note->post_type !== Plugin::NOTE) {
+            return new \WP_Error('dcn_404', 'Nota non trovata.', ['status' => 404]);
+        }
+        if ($e = self::throttle()) {
+            return $e;
+        }
+        if (!self::owns($note->ID, $r->get_param('key'))) {
+            return new \WP_Error('dcn_forbidden', 'Puoi eliminare solo le note che hai scritto tu, dallo stesso browser.', ['status' => 403]);
+        }
+        if ((get_post_meta($note->ID, '_dcn_status', true) ?: 'open') !== 'open') {
+            return new \WP_Error('dcn_closed', 'Si può eliminare solo finché la nota è aperta.', ['status' => 409]);
+        }
+        $keys = (array) $r->get_param('replies');
+        foreach (Plugin::reply_ids($note->ID) as $rid) {
+            if (!self::owns($rid, $keys[$rid] ?? '')) {
+                return new \WP_Error('dcn_replied', 'Qualcuno ha risposto a questa nota: non si può più eliminare.', ['status' => 409]);
+            }
+        }
+        if (!Plugin::delete_note($note->ID)) {
+            return new \WP_Error('dcn_delete', 'Non è stato possibile eliminare la nota.', ['status' => 500]);
+        }
+
+        return new \WP_REST_Response(['deleted' => $note->ID]);
     }
 
     /** POST /notes/{id}/anchor (team): aggiorna selettore e impronta dell'elemento (nota vecchia senza impronta o elemento ritrovato altrove). */
@@ -455,6 +488,14 @@ class Rest
         update_post_meta($post_id, '_dcn_key', hash('sha256', $key));
 
         return $key;
+    }
+
+    /** La chiave è quella ricevuta da chi ha scritto questa nota o risposta. */
+    private static function owns(int $post_id, $key): bool
+    {
+        $hash = (string) get_post_meta($post_id, '_dcn_key', true);
+
+        return $hash !== '' && is_string($key) && $key !== '' && hash_equals($hash, hash('sha256', $key));
     }
 
     private static function unit($v): float

@@ -640,16 +640,7 @@ class Admin
     public static function handle_delete(): void
     {
         $id = self::guard('dcn_delete');
-        foreach (get_posts(['post_type' => Plugin::REPLY, 'post_parent' => $id, 'posts_per_page' => -1, 'fields' => 'ids']) as $rid) {
-            wp_delete_post($rid, true);
-        }
-        if ($shot = (string) get_post_meta($id, '_dcn_shot', true)) {
-            $f = trailingslashit(wp_get_upload_dir()['basedir']) . $shot;
-            if (is_file($f)) {
-                wp_delete_file($f);
-            }
-        }
-        wp_delete_post($id, true);
+        Plugin::delete_note($id);
         wp_safe_redirect(admin_url('admin.php?page=dcn-notes'));
         exit;
     }

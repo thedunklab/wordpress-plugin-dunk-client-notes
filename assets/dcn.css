@@ -175,6 +175,14 @@
 .status-form b { font-size: 13px; }
 .status-form textarea { min-height: 60px; }
 
+/* eliminazione della propria nota */
+.delete-box { margin: 16px 4px 8px; }
+.link-btn.danger { color: #ff8f85; }
+.delete-form { margin: 0; padding: 10px; border: 1px solid #ff8f85; border-radius: 12px; background: var(--bg2); }
+.delete-form .hint-txt { margin: 0; }
+.delete-form .word { padding: 1px 7px; border-radius: 6px; background: var(--bg3); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: none; }
+.btn.danger { border-color: #ff8f85; background: #ff8f85; color: #2a0704; }
+
 /* chi scrive: scelta una volta sola e riga fissa in cima al pannello */
 .who-list { display: grid; gap: 6px; margin: 6px 4px 12px; }
 .who { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); color: var(--text); text-align: left; }

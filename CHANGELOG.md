@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.0 — 2026-12-23
+- **Elimina nota**: chi ha scritto una nota può eliminarla dal pannello, dallo stesso browser con cui l'ha scritta (come «Modifica»). Per confermare deve scrivere una parola scelta a caso; la nota sparisce per sempre, con lo screenshot e le proprie risposte. Si può fare solo finché la nota è aperta e se non ha risposto nessun altro. Vale anche per il team, che dal pannello elimina solo le proprie note; tutte le altre si eliminano dalla bacheca, come prima.
+- Quando è il plugin a rifiutare una richiesta (es. nota scritta da un altro) il pannello mostra il motivo vero invece di «la sessione potrebbe essere scaduta».
+
 ## 1.12.1 — 2026-11-25
 - **Pagina tradotta dal browser**: se chi scrive la nota sta leggendo la pagina tradotta automaticamente da Chrome, la nota lo registra e lo mostra con l'etichetta «Tradotta dal browser in ES» nell'elenco, nella scheda della nota, in bacheca e nell'email della nuova nota. Così si capisce che testi e screenshot sono la traduzione del browser e non la versione del sito in quella lingua (es. la pagina italiana letta in spagnolo invece di quella in «/es/»). Le note già scritte non hanno questa informazione.
 
