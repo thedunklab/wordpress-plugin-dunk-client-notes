@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.14.1 — 2026-12-23
+- **Link a una nota eliminata**: chi apre il link da un'email e nel frattempo la nota è stata eliminata vede un popup del plugin, con il numero della nota, la data e chi l'ha eliminata (l'autore o il team). Lo stesso avviso compare in bacheca con «Gestisci in bacheca». Per le note eliminate prima di questa versione l'avviso è generico.
+
 ## 1.14.0 — 2026-12-23
 - **«Modifica» ed «Elimina nota» sono legate alla persona**, non più al browser: può farlo chi si è identificato in «Chi sei?» come la persona che ha scritto la nota, da qualunque computer; con un altro nome, anche sullo stesso browser, no. Per il team conta l'utente WordPress (e, come prima, il team può correggere tutti i testi). Per le note più vecchie, senza persona collegata, vale il nome dell'autore.
 - **Persone esterne in bacheca**: l'amministratore può modificare nome e gruppi di ogni persona, anche di quelle da confermare, ed eliminarla. Il nuovo nome compare anche nelle note e risposte già scritte.

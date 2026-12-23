@@ -183,6 +183,13 @@
 .delete-form .word { padding: 1px 7px; border-radius: 6px; background: var(--bg3); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: none; }
 .btn.danger { border-color: #ff8f85; background: #ff8f85; color: #2a0704; }
 
+/* avviso: la nota del link è stata eliminata */
+.gone { position: fixed; inset: 0; z-index: 6; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .55); pointer-events: auto; }
+.gone-box { width: 360px; max-width: 100%; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, .6); }
+.gone-box h3 { margin: 0 0 6px; font-size: 16px; }
+.gone-box p { margin: 0 0 16px; }
+.gone-box .btn { width: 100%; height: 40px; }
+
 /* chi scrive: scelta una volta sola e riga fissa in cima al pannello */
 .who-list { display: grid; gap: 6px; margin: 6px 4px 12px; }
 .who { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); color: var(--text); text-align: left; }

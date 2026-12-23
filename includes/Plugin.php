@@ -495,9 +495,13 @@ class Plugin
         return array_map('intval', get_posts(['post_type' => self::REPLY, 'post_parent' => $note, 'post_status' => 'any', 'posts_per_page' => -1, 'fields' => 'ids']));
     }
 
-    /** Elimina per sempre una nota con le sue risposte e lo screenshot. */
-    public static function delete_note(int $id): bool
+    /**
+     * Elimina per sempre una nota con le sue risposte e lo screenshot. Resta solo il ricordo (numero, autore, data), per avvisare
+     * chi apre il link da una vecchia email. $by_author: eliminata da chi l'ha scritta, non dal team in bacheca.
+     */
+    public static function delete_note(int $id, bool $by_author = false): bool
     {
+        $gone = ['n' => (int) get_post_meta($id, '_dcn_n', true), 'author' => (string) get_post_meta($id, '_dcn_author', true), 'self' => $by_author, 'at' => time()];
         $shot = (string) get_post_meta($id, '_dcn_shot', true);
         foreach (self::reply_ids($id) as $rid) {
             wp_delete_post($rid, true);
@@ -509,8 +513,24 @@ class Plugin
         if ($shot !== '' && is_file($file)) {
             wp_delete_file($file);
         }
+        // le ultime 500 bastano: i link nelle email più vecchie ricevono l'avviso generico
+        update_option('dcn_deleted', array_slice([$id => $gone] + (array) get_option('dcn_deleted', []), 0, 500, true), false);
 
         return true;
+    }
+
+    /** Avviso per chi cerca una nota che non c'è più, oppure '' se la nota esiste. */
+    public static function gone_message(int $id): string
+    {
+        if (get_post_type($id) === self::NOTE) {
+            return '';
+        }
+        $d = ((array) get_option('dcn_deleted', []))[$id] ?? null;
+        if (!$d) {
+            return 'Questa nota non esiste più: potrebbe essere stata eliminata.';
+        }
+
+        return sprintf('La nota #%d è stata eliminata %s il %s.', $d['n'], $d['self'] ? "dall'autore" . ($d['author'] !== '' ? ' (' . $d['author'] . ')' : '') : 'dal team', wp_date('j M Y, H:i', (int) $d['at']));
     }
 
     public static function normalize_path(string $path): string

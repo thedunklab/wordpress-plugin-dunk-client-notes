@@ -609,7 +609,7 @@ class Admin
     {
         $post = get_post($id);
         if (!$post || $post->post_type !== Plugin::NOTE) {
-            echo '<div class="wrap dcn-wrap"><h1>Nota non trovata</h1></div>';
+            echo '<div class="wrap dcn-wrap"><h1>Nota non trovata</h1><div class="notice notice-warning inline"><p>' . esc_html(Plugin::gone_message($id)) . '</p></div><p><a href="' . esc_url(admin_url('admin.php?page=dcn-notes')) . '">← Tutte le note</a></p></div>';
 
             return;
         }

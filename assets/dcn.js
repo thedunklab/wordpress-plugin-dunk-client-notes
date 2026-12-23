@@ -892,11 +892,27 @@
     }
     function closeComposer() { state.composer?.form.remove(); state.composer = null }
 
+    /* link di un'email a una nota che nel frattempo è stata eliminata: un avviso che resta finché non lo si chiude */
+    const warnGone = async (id) => {
+        let message = ''
+        try { message = (await api(`/notes/${id}/gone`)).message } catch (e) { toast(e.message) }
+        if (!message) return
+        const close = () => { box.remove(); history.replaceState(history.state, '', location.pathname + location.search) }
+        const ok = h('button', { class: 'btn primary', type: 'button', onclick: close }, 'Ho capito')
+        const box = h('div', { class: 'gone', onkeydown: (e) => { if (e.key === 'Escape') close() } },
+            h('div', { class: 'gone-box', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'dcn-gone-t', 'aria-describedby': 'dcn-gone-d' },
+                h('h3', { id: 'dcn-gone-t' }, 'Nota eliminata'), h('p', { id: 'dcn-gone-d' }, message), ok))
+        overlay.append(box)
+        ok.focus()
+    }
+
     /* ---------- avvio ---------- */
     document.body.append(host)
     render()
     load().then(() => {
         const m = location.hash.match(/^#dcn-(\d+)$/)
-        if (m) openNote(Number(m[1]))
+        if (!m || !state.loaded) return
+        const id = Number(m[1])
+        state.all.some((n) => n.id === id) ? openNote(id) : warnGone(id)
     })
 })()

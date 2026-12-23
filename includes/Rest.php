@@ -40,6 +40,10 @@ class Rest
         register_rest_route(self::NS, '/notes/(?P<id>\d+)/status', [
             ['methods' => 'POST', 'callback' => [self::class, 'status'], 'permission_callback' => static fn () => Plugin::enabled() && current_user_can('edit_posts')],
         ]);
+        // GET /notes/{id}/gone → {message}: perché la nota di un link non c'è più ('' se esiste)
+        register_rest_route(self::NS, '/notes/(?P<id>\d+)/gone', [
+            ['methods' => 'GET', 'callback' => static fn (\WP_REST_Request $r) => new \WP_REST_Response(['message' => Plugin::gone_message((int) $r['id'])]), 'permission_callback' => [self::class, 'can_use']],
+        ]);
         register_rest_route(self::NS, '/notes/(?P<id>\d+)/delete', [
             ['methods' => 'POST', 'callback' => [self::class, 'delete'], 'permission_callback' => [self::class, 'can_use']],
         ]);
@@ -257,7 +261,7 @@ class Rest
                 return new \WP_Error('dcn_replied', 'Qualcuno ha risposto a questa nota: non si può più eliminare.', ['status' => 409]);
             }
         }
-        if (!Plugin::delete_note($note->ID)) {
+        if (!Plugin::delete_note($note->ID, true)) {
             return new \WP_Error('dcn_delete', 'Non è stato possibile eliminare la nota.', ['status' => 500]);
         }
 
