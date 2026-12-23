@@ -60,10 +60,6 @@
     const stored = (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }
     const store = (k, v) => { try { localStorage.setItem(k, v) } catch { /* nessun salvataggio */ } }
     const savedName = () => stored('dcn_name')
-    // chiavi per correggere ciò che si è scritto da questo browser (id nota/risposta → chiave)
-    const keys = () => { try { return JSON.parse(stored('dcn_keys') || '{}') } catch { return {} } }
-    const saveKey = (id, key) => { if (!key) return; const k = keys(); k[id] = key; store('dcn_keys', JSON.stringify(k)) }
-    const dropKeys = (ids) => { const k = keys(); ids.forEach((id) => delete k[id]); store('dcn_keys', JSON.stringify(k)) }
     // memoria della sessione (sessionStorage): sopravvive al cambio di pagina, sparisce chiudendo la scheda
     const session = (k, v) => {
         try {
@@ -399,7 +395,9 @@
     const setMe = (v) => store('dcn_me', JSON.stringify({ ...me(), ...v }))
     const meContact = () => state.contacts.find((c) => c.id === me().contact) || null
     // con un solo gruppo (es. «Cliente») non si sceglie: è quello. Il team non ha gruppo
-    const meGroup = () => (cfg.team ? '' : groupOf(me().group) ? me().group : GROUPS.length === 1 ? GROUPS[0].id : '')
+    // gruppi tra cui può scegliere: quelli assegnati alla persona in bacheca, altrimenti tutti
+    const myGroups = () => { const own = GROUPS.filter((g) => meContact()?.groups?.includes(g.id)); return own.length ? own : GROUPS }
+    const meGroup = () => { if (cfg.team) return ''; const mine = myGroups(); return mine.find((g) => g.id === me().group)?.id || (mine.length === 1 ? mine[0].id : '') }
     // il team scrive col suo utente WordPress: sceglie solo il gruppo (se ci sono gruppi)
     const identified = () => (cfg.team ? true : !!meContact() && !!meGroup())
     const whoFields = () => ({ author: cfg.team ? cfg.user : meContact()?.name || '', contact: cfg.team ? '' : me().contact || '', group: meGroup() })
@@ -428,7 +426,7 @@
     const renderWho = (body) => {
         const mine = me().contact
         const people = state.contacts.filter((c) => !c.pending || c.id === mine).sort((a, b) => a.name.localeCompare(b.name, 'it'))
-        const step = state.whoStep || (meContact() && GROUPS.length > 1 ? 'group' : 'name')
+        const step = state.whoStep || (meContact() && myGroups().length > 1 ? 'group' : 'name')
         const done = () => {
             state.whoStep = ''
             state.view = 'list'
@@ -439,7 +437,7 @@
         }
         if (step === 'group') {
             body.append(h('p', { class: 'hint-txt' }, cfg.team ? 'Con quale gruppo scrivi? Le tue note avranno il suo colore.' : 'Di che gruppo fai parte? Le tue note avranno il suo colore.'),
-                h('div', { class: 'who-list' }, ...GROUPS.map((g) => h('button', { class: `who g${meGroup() === g.id ? ' on' : ''}`, type: 'button', style: `--g:${g.color};--g-ink:${g.ink}`, onclick: () => { setMe({ group: g.id }); done() } },
+                h('div', { class: 'who-list' }, ...myGroups().map((g) => h('button', { class: `who g${meGroup() === g.id ? ' on' : ''}`, type: 'button', style: `--g:${g.color};--g-ink:${g.ink}`, onclick: () => { setMe({ group: g.id }); done() } },
                     h('span', { class: 'dot' }), h('b', {}, g.name)))),
                 h('button', { class: 'link-btn', type: 'button', onclick: () => { state.whoStep = 'name'; renderPanel() } }, '← Cambia nome'))
             return
@@ -454,7 +452,7 @@
                     const res = await api('/contacts', { method: 'POST', body: { name: `${first.value.trim()} ${last.value.trim()}`, email: email.value } })
                     state.contacts = res.contacts
                     setMe({ contact: res.id })
-                    state.whoStep = GROUPS.length > 1 ? 'group' : ''
+                    state.whoStep = myGroups().length > 1 ? 'group' : ''
                     if (state.whoStep) renderPanel(); else done()
                 } catch (err) { toast(err.message); add.disabled = false }
             } }, 'Aggiungimi')
@@ -468,7 +466,7 @@
         const filter = people.length > 8 ? h('input', { class: 'who-filter', type: 'search', placeholder: 'Cerca il tuo nome…', 'aria-label': 'Cerca il tuo nome' }) : null
         const list = h('div', { class: 'who-list' }, ...people.map((c) => h('button', { class: `who${c.id === mine ? ' on' : ''}`, type: 'button', 'data-name': c.name.toLowerCase(), onclick: () => {
             setMe({ contact: c.id })
-            if (GROUPS.length > 1) { state.whoStep = 'group'; renderPanel() } else done()
+            if (myGroups().length > 1) { state.whoStep = 'group'; renderPanel() } else done()
         } }, h('span', { class: 'avatar' }, c.name.trim().charAt(0).toUpperCase()), h('b', {}, c.name), c.pending ? h('span', { class: 'pending' }, 'da confermare') : null)))
         filter?.addEventListener('input', () => list.querySelectorAll('.who').forEach((b) => { b.hidden = !b.dataset.name.includes(filter.value.trim().toLowerCase()) }))
         body.append(...[h('p', { class: 'hint-txt' }, 'Scegli il tuo nome: lo useremo per le tue note e per avvisarti quando vengono chiuse.'),
@@ -611,16 +609,25 @@
         renderPanel()
     }
 
-    /* correzione di una nota o di una risposta già inviata: solo finché la nota è aperta, per chi l'ha scritta (da questo browser) o per il team */
-    const canEdit = (n, id) => n.status === 'open' && (cfg.team || !!keys()[id])
+    // scritta da chi sta usando il pannello: conta la persona («Chi sei?», o l'utente WordPress per il team), non il browser
+    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase()
+    const isMine = (item) => {
+        if (cfg.team) return !!item.mine
+        const c = meContact()
+        // note vecchie, firmate con un nome libero: vale il nome
+        return !!c && item.source !== 'team' && (item.contact ? item.contact === c.id : same(item.author, c.name))
+    }
+
+    /* correzione di una nota o di una risposta già inviata: solo finché la nota è aperta, per la persona che l'ha scritta o per il team */
+    const canEdit = (n, item) => n.status === 'open' && (cfg.team || isMine(item))
     const editable = (n, item) => {
         const txt = h('p', { class: 'txt' }, item.text)
-        if (!canEdit(n, item.id)) return [txt, null]
+        if (!canEdit(n, item)) return [txt, null]
         const btn = h('button', { class: 'edit', type: 'button', title: 'Correggi il testo', onclick: () => {
             const area = h('textarea', { maxlength: 2000, 'aria-label': 'Testo corretto' }, item.text)
             const save = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
                 save.disabled = true
-                try { await api(`/items/${item.id}`, { method: 'POST', body: { text: area.value, key: keys()[item.id] || '' } }); await load(); toast('Testo corretto.') } catch (err) { toast(err.message); save.disabled = false }
+                try { await api(`/items/${item.id}`, { method: 'POST', body: { text: area.value, contact: whoFields().contact } }); await load(); toast('Testo corretto.') } catch (err) { toast(err.message); save.disabled = false }
             } }, 'Salva')
             needs(save, area)
             const f = form({ class: 'form edit-form' }, area, h('div', { class: 'row' }, save, h('button', { class: 'btn', type: 'button', onclick: () => { f.replaceWith(txt); btn.hidden = false } }, 'Annulla')))
@@ -631,30 +638,27 @@
         return [txt, btn]
     }
 
-    /* eliminazione della propria nota (scritta da questo browser, anche per il team): solo finché è aperta e senza risposte di altri,
+    /* eliminazione della propria nota, solo finché è aperta e senza risposte di altri,
      * che sparirebbero con lei. Si conferma scrivendo una parola scelta a caso. */
     const WORDS = ['limone', 'balena', 'nuvola', 'martello', 'girasole', 'castello', 'lanterna', 'pinguino', 'tamburo', 'vulcano', 'zucchero', 'bussola', 'cometa', 'fragola', 'ombrello', 'scoiattolo', 'trattore', 'violino', 'aquilone', 'biscotto']
-    const canDelete = (n) => n.status === 'open' && !!keys()[n.id] && n.replies.every((r) => keys()[r.id])
+    const canDelete = (n) => n.status === 'open' && isMine(n) && n.replies.every(isMine)
     const deleteBox = (n) => {
         const word = WORDS[Math.floor(Math.random() * WORDS.length)]
         const box = h('div', { class: 'delete-box' })
         const ask = h('button', { class: 'link-btn danger', type: 'button', onclick: () => {
-            const same = () => input.value.trim().toLowerCase() === word
-            const input = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'aria-label': `Scrivi ${word} per confermare`, oninput: () => { ok.disabled = !same() } })
+            const typed = () => same(input.value, word)
+            const input = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'aria-label': `Scrivi ${word} per confermare`, oninput: () => { ok.disabled = !typed() } })
             const ok = h('button', { class: 'btn danger', type: 'button', disabled: true, onclick: async () => {
-                if (!same()) return
+                if (!typed()) return
                 ok.disabled = true
                 try {
-                    const mine = keys()
-                    const replies = Object.fromEntries(n.replies.map((r) => [r.id, mine[r.id]]))
-                    await api(`/notes/${n.id}/delete`, { method: 'POST', body: { key: mine[n.id], replies } })
-                    dropKeys([n.id, ...n.replies.map((r) => r.id)])
+                    await api(`/notes/${n.id}/delete`, { method: 'POST', body: { contact: whoFields().contact } })
                     setDraft(n.id, { text: '', tags: [], status: null })
                     state.current = 0
                     state.view = 'list'
                     await load()
                     toast(`Nota #${n.n} eliminata.`)
-                } catch (err) { toast(err.message); ok.disabled = !same() }
+                } catch (err) { toast(err.message); ok.disabled = !typed() }
             } }, 'Elimina')
             box.replaceChildren(form({ class: 'form delete-form' },
                 h('b', {}, `Eliminare la nota #${n.n}?`),
@@ -731,9 +735,8 @@
         const send = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
             send.disabled = true
             try {
-                const res = await api(`/notes/${n.id}/replies`, { method: 'POST', body: { text: text.value, tag: tags.value(), ...whoFields() } })
+                await api(`/notes/${n.id}/replies`, { method: 'POST', body: { text: text.value, tag: tags.value(), ...whoFields() } })
                 setDraft(n.id, { text: '', tags: [] })
-                saveKey(res.reply, res.key)
                 await load()
                 if (cfg.autoclose) { panel.hidden = true; state.view = 'list'; renderPins(); renderPanel() }
             } catch (err) { toast(err.message); send.disabled = false }
@@ -863,7 +866,6 @@
                     path, url: location.href.split('#')[0], selector: pick.selector, sel2: pick.sel2, anchor: pick.anchor, rx: pick.rx, ry: pick.ry, px: pick.px, py: pick.py,
                     vw: innerWidth, tr: browserTranslation(), text: text.value, screenshot, shot_fx: pick.cx / innerWidth, shot_fy: pick.cy / pick.vh, tag: tags.value(), ...whoFields(),
                 } })
-                saveKey(note.id, note.key)
                 closeComposer()
                 toast('Nota inviata. Grazie!')
                 await load()

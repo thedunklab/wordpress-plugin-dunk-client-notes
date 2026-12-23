@@ -153,14 +153,91 @@ class Plugin
     /**
      * Persone esterne al team (nome ed email): chi scrive sul sito si identifica con una di queste, e si possono
      * segnalare su note e risposte. `pending` = aggiunta dal sito e non ancora confermata dal team.
+     * `groups` = gruppi assegnati in bacheca: sul sito può scrivere solo con quelli ([] = a scelta tra tutti).
      *
-     * @return array<int, array{id: string, name: string, email: string, pending: bool}>
+     * @return array<int, array{id: string, name: string, email: string, pending: bool, groups: string[]}>
      */
     public static function contacts(): array
     {
         $list = array_filter((array) get_option('dcn_contacts', []), static fn ($c) => is_array($c) && isset($c['id'], $c['name'], $c['email']));
 
-        return array_values(array_map(static fn ($c) => ['id' => $c['id'], 'name' => $c['name'], 'email' => $c['email'], 'pending' => !empty($c['pending'])], $list));
+        $known = array_column(self::groups(), 'id');
+
+        return array_values(array_map(static fn ($c) => ['id' => $c['id'], 'name' => $c['name'], 'email' => $c['email'], 'pending' => !empty($c['pending']),
+            'groups' => array_values(array_intersect($known, (array) ($c['groups'] ?? [])))], $list));
+    }
+
+    /**
+     * Cambia nome e gruppi di una persona della rubrica. Il nuovo nome vale anche per le note e le risposte che ha già scritto
+     * e dove è stata segnalata; i gruppi valgono da qui in poi (le note già scritte tengono il loro).
+     *
+     * @param string[] $groups id dei gruppi
+     */
+    public static function update_contact(string $id, string $name, array $groups): bool
+    {
+        $old = self::contact($id);
+        if (!$old || $name === '') {
+            return false;
+        }
+        $list = self::contacts();
+        foreach ($list as &$c) {
+            if ($c['id'] === $id) {
+                $c['name']   = $name;
+                $c['groups'] = array_values(array_intersect(array_column(self::groups(), 'id'), $groups));
+            }
+        }
+        unset($c);
+        update_option('dcn_contacts', $list, false);
+        if ($old['name'] !== $name) {
+            self::rename_author($old, $name, count(array_filter($list, static fn ($c) => self::same_name($c['name'], $old['name']))) === 0);
+        }
+
+        return true;
+    }
+
+    /** Porta il nuovo nome su note e risposte. $legacy: anche su quelle vecchie firmate solo con il nome (se nessun altro si chiama così). */
+    private static function rename_author(array $old, string $name, bool $legacy): void
+    {
+        $find = static fn (array $meta): array => get_posts(['post_type' => [self::NOTE, self::REPLY], 'post_status' => 'any', 'posts_per_page' => -1, 'fields' => 'ids', 'meta_query' => [$meta]]);
+        $team = static fn (int $pid): bool => get_post_meta($pid, '_dcn_source', true) === 'team';
+        foreach ($find(['key' => '_dcn_contact', 'value' => $old['id']]) as $pid) {
+            if (!$team($pid)) {
+                update_post_meta($pid, '_dcn_author', wp_slash($name));
+            }
+        }
+        foreach ($legacy ? $find(['key' => '_dcn_author', 'value' => $old['name']]) : [] as $pid) {
+            if (!$team($pid) && (string) get_post_meta($pid, '_dcn_contact', true) === '') {
+                update_post_meta($pid, '_dcn_author', wp_slash($name));
+                update_post_meta($pid, '_dcn_contact', $old['id']); // da ora è collegata alla persona, non solo al nome
+            }
+        }
+        foreach ($find(['key' => '_dcn_tagged_ids', 'value' => '"' . $old['id'] . '"', 'compare' => 'LIKE']) as $pid) {
+            $names = (array) get_post_meta($pid, '_dcn_tagged', true);
+            $i     = array_search($old['id'], (array) get_post_meta($pid, '_dcn_tagged_ids', true), true);
+            if ($i !== false && isset($names[$i])) {
+                $names[$i] = $name;
+                update_post_meta($pid, '_dcn_tagged', wp_slash($names));
+            }
+        }
+    }
+
+    public static function same_name(string $a, string $b): bool
+    {
+        return mb_strtolower(trim($a)) === mb_strtolower(trim($b));
+    }
+
+    /** Gruppi con cui ogni persona ha scritto finora: [id persona => [id gruppo, …]]. */
+    public static function used_groups(): array
+    {
+        global $wpdb;
+        $out = [];
+        foreach ($wpdb->get_results("SELECT DISTINCT c.meta_value AS contact, g.meta_value AS grp FROM {$wpdb->postmeta} c JOIN {$wpdb->postmeta} g ON g.post_id = c.post_id AND g.meta_key = '_dcn_group' WHERE c.meta_key = '_dcn_contact' AND c.meta_value <> '' AND g.meta_value <> ''") as $row) {
+            if (self::group((string) $row->grp)) {
+                $out[$row->contact][] = (string) $row->grp;
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -176,7 +253,8 @@ class Plugin
         if (!$old && count($list) >= 50) {
             return null;
         }
-        $c      = ['id' => $id, 'name' => $name, 'email' => $email, 'pending' => !$confirmed && (!$old || $old['pending'])];
+        // chi si aggiunge dal sito con un indirizzo già in rubrica è quella persona: il nome lo cambia solo il team
+        $c      = ['id' => $id, 'name' => $old && !$confirmed ? $old['name'] : $name, 'email' => $email, 'pending' => !$confirmed && (!$old || $old['pending']), 'groups' => $old['groups'] ?? []];
         $list[] = $c;
         update_option('dcn_contacts', $list, false);
         if ($c['pending'] && !$old) {
@@ -405,6 +483,12 @@ class Plugin
         return (int) (new \WP_Query($args))->found_posts;
     }
 
+    /** Nota o risposta scritta come team dall'utente WordPress collegato. */
+    public static function by_me(\WP_Post $post): bool
+    {
+        return is_user_logged_in() && (int) $post->post_author === get_current_user_id() && get_post_meta($post->ID, '_dcn_source', true) === 'team';
+    }
+
     /** @return int[] id di tutte le risposte di una nota */
     public static function reply_ids(int $note): array
     {
@@ -464,6 +548,8 @@ class Plugin
                 'group'  => self::group_for((string) get_post_meta($r->ID, '_dcn_group', true), (string) get_post_meta($r->ID, '_dcn_source', true) ?: 'client'),
                 'kind'   => (string) get_post_meta($r->ID, '_dcn_kind', true), // '' = risposta, altrimenti cambio di stato del team
                 'pending' => self::is_pending((string) get_post_meta($r->ID, '_dcn_contact', true)),
+                'contact' => (string) get_post_meta($r->ID, '_dcn_contact', true),
+                'mine'   => self::by_me($r),
                 'text'   => wp_specialchars_decode($r->post_content, ENT_QUOTES),
                 'date'   => self::human_date($r),
                 'edited' => (bool) get_post_meta($r->ID, '_dcn_edited', true),
@@ -480,6 +566,8 @@ class Plugin
             'edited'   => (bool) $meta('edited'),
             'involved' => self::involved($note),
             'pending'  => self::is_pending((string) $meta('contact')),
+            'contact'  => (string) $meta('contact'),
+            'mine'     => self::by_me($note),
             'text'     => wp_specialchars_decode($note->post_content, ENT_QUOTES),
             'status'   => (string) $meta('status') ?: 'open',
             'path'     => (string) $meta('path'),

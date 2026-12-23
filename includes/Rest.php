@@ -134,7 +134,6 @@ class Rest
         foreach ($meta as $k => $v) {
             update_post_meta($id, '_dcn_' . $k, $v);
         }
-        $key = self::key($id);
         $pin = self::is_team() ? Plugin::TEAM_COLOR : (Plugin::group($meta['group'])['color'] ?? '');
         if ($shot = self::save_shot((string) $r->get_param('screenshot'), $n, (float) $r->get_param('shot_fx'), (float) $r->get_param('shot_fy'), $pin)) {
             update_post_meta($id, '_dcn_shot', $shot);
@@ -150,7 +149,7 @@ class Rest
 
         self::tag($r, get_post($id), $id, $author, $text, 'note');
 
-        return new \WP_REST_Response(Plugin::format(get_post($id)) + ['key' => $key], 201);
+        return new \WP_REST_Response(Plugin::format(get_post($id)), 201);
     }
 
     public static function reply(\WP_REST_Request $r)
@@ -183,7 +182,6 @@ class Rest
         update_post_meta($id, '_dcn_source', self::is_team() ? 'team' : 'client');
         update_post_meta($id, '_dcn_group', self::group_id($r));
         update_post_meta($id, '_dcn_contact', self::contact_id($r));
-        $key = self::key($id);
 
         self::tag($r, $note, $id, $author, $text, $kind);
 
@@ -197,12 +195,12 @@ class Rest
             ]);
         }
 
-        return new \WP_REST_Response(Plugin::format($note) + ['key' => $key, 'reply' => $id], 201);
+        return new \WP_REST_Response(Plugin::format($note) + ['reply' => $id], 201);
     }
 
     /**
-     * POST /items/{id} {text, key} → corregge il testo di una nota o di una risposta, solo finché la nota è aperta.
-     * Può farlo chi l'ha scritta (con la chiave ricevuta all'invio, che il suo browser conserva) o chi è nel team.
+     * POST /items/{id} {text, contact} → corregge il testo di una nota o di una risposta, solo finché la nota è aperta.
+     * Può farlo la persona che l'ha scritta, da qualunque browser, o chi è nel team.
      */
     public static function edit(\WP_REST_Request $r)
     {
@@ -214,8 +212,8 @@ class Rest
         if (!$note || (get_post_meta($note->ID, '_dcn_status', true) ?: 'open') !== 'open') {
             return new \WP_Error('dcn_closed', 'Si può modificare solo finché la nota è aperta.', ['status' => 409]);
         }
-        if (!self::is_team() && !self::owns($post->ID, $r->get_param('key'))) {
-            return new \WP_Error('dcn_forbidden', 'Puoi modificare solo quello che hai scritto tu, dallo stesso browser.', ['status' => 403]);
+        if (!self::is_team() && !self::wrote($post, $r)) {
+            return new \WP_Error('dcn_forbidden', 'Puoi modificare solo quello che hai scritto tu.', ['status' => 403]);
         }
         if ($e = self::throttle()) {
             return $e;
@@ -236,8 +234,8 @@ class Rest
     }
 
     /**
-     * POST /notes/{id}/delete {key, replies: {id: chiave}} → elimina per sempre una nota scritta da chi la chiede (anche nel team:
-     * le note degli altri si eliminano solo dalla bacheca), finché è aperta e se non contiene risposte di altre persone.
+     * POST /notes/{id}/delete {contact} → elimina per sempre una nota scritta dalla persona che lo chiede, da qualunque browser
+     * (anche nel team: le note degli altri si eliminano solo dalla bacheca), finché è aperta e se non contiene risposte di altri.
      */
     public static function delete(\WP_REST_Request $r)
     {
@@ -248,15 +246,14 @@ class Rest
         if ($e = self::throttle()) {
             return $e;
         }
-        if (!self::owns($note->ID, $r->get_param('key'))) {
-            return new \WP_Error('dcn_forbidden', 'Puoi eliminare solo le note che hai scritto tu, dallo stesso browser.', ['status' => 403]);
+        if (!self::wrote($note, $r)) {
+            return new \WP_Error('dcn_forbidden', 'Puoi eliminare solo le note che hai scritto tu.', ['status' => 403]);
         }
         if ((get_post_meta($note->ID, '_dcn_status', true) ?: 'open') !== 'open') {
             return new \WP_Error('dcn_closed', 'Si può eliminare solo finché la nota è aperta.', ['status' => 409]);
         }
-        $keys = (array) $r->get_param('replies');
         foreach (Plugin::reply_ids($note->ID) as $rid) {
-            if (!self::owns($rid, $keys[$rid] ?? '')) {
+            if (!self::wrote(get_post($rid), $r)) {
                 return new \WP_Error('dcn_replied', 'Qualcuno ha risposto a questa nota: non si può più eliminare.', ['status' => 409]);
             }
         }
@@ -465,6 +462,11 @@ class Rest
             return '';
         }
         $id = sanitize_key((string) $r->get_param('group'));
+        // gruppi assegnati in bacheca: si scrive solo con uno di quelli
+        $own = Plugin::contact(self::contact_id($r))['groups'] ?? [];
+        if ($own) {
+            return in_array($id, $own, true) ? $id : $own[0];
+        }
         if ($id !== '' && Plugin::group($id)) {
             return $id;
         }
@@ -481,21 +483,23 @@ class Rest
         return $id !== '' && Plugin::contact($id) ? $id : '';
     }
 
-    /** Chiave per correggere in seguito quello che si è scritto: al browser va la chiave, nel database solo l'hash. */
-    private static function key(int $post_id): string
+    /**
+     * Nota o risposta scritta dalla persona che fa la richiesta: nel team l'utente WordPress, altrimenti la persona scelta in «Chi sei?».
+     * Quest'ultima è una dichiarazione, non un accesso con password: vale quanto il nome con cui si firmano le note.
+     */
+    private static function wrote(\WP_Post $post, \WP_REST_Request $r): bool
     {
-        $key = wp_generate_password(24, false);
-        update_post_meta($post_id, '_dcn_key', hash('sha256', $key));
+        if (self::is_team()) {
+            return Plugin::by_me($post);
+        }
+        $c = Plugin::contact(self::contact_id($r));
+        if (!$c || get_post_meta($post->ID, '_dcn_source', true) === 'team') {
+            return false;
+        }
+        $by = (string) get_post_meta($post->ID, '_dcn_contact', true);
 
-        return $key;
-    }
-
-    /** La chiave è quella ricevuta da chi ha scritto questa nota o risposta. */
-    private static function owns(int $post_id, $key): bool
-    {
-        $hash = (string) get_post_meta($post_id, '_dcn_key', true);
-
-        return $hash !== '' && is_string($key) && $key !== '' && hash_equals($hash, hash('sha256', $key));
+        // note vecchie, firmate con un nome libero: vale il nome
+        return $by !== '' ? $by === $c['id'] : Plugin::same_name((string) get_post_meta($post->ID, '_dcn_author', true), $c['name']);
     }
 
     private static function unit($v): float

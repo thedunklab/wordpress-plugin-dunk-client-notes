@@ -20,6 +20,8 @@ class Admin
         add_action('admin_post_dcn_testmail', [self::class, 'handle_testmail']);
         add_action('admin_post_dcn_contact_add', [self::class, 'handle_contact_add']);
         add_action('admin_post_dcn_contact_remove', [self::class, 'handle_contact_remove']);
+        add_action('admin_post_dcn_contact_edit', [self::class, 'handle_contact_edit']);
+        add_action('admin_post_dcn_groups_save', [self::class, 'handle_groups_save']);
         add_action('admin_post_dcn_contact_confirm', [self::class, 'handle_contact_confirm']);
         add_action('admin_post_dcn_checkupdate', [self::class, 'handle_checkupdate']);
         add_action('admin_post_dcn_delete', [self::class, 'handle_delete']);
@@ -142,12 +144,16 @@ class Admin
         }
         $people = Plugin::contacts();
         $admin  = current_user_can('manage_options');
+        $used   = Plugin::used_groups();
         $msg    = (string) ($_GET['msg'] ?? '');
         ?>
         <div class="wrap dcn-wrap">
             <h1>Persone esterne</h1>
             <?php if ($msg === 'added') : ?><div class="notice notice-success is-dismissible"><p>Persona aggiunta.</p></div><?php endif; ?>
-            <?php if ($msg === 'removed') : ?><div class="notice notice-success is-dismissible"><p>Persona rimossa.</p></div><?php endif; ?>
+            <?php if ($msg === 'removed') : ?><div class="notice notice-success is-dismissible"><p>Persona eliminata dalla rubrica. Le sue note restano.</p></div><?php endif; ?>
+            <?php if ($msg === 'saved') : ?><div class="notice notice-success is-dismissible"><p>Persona aggiornata.</p></div><?php endif; ?>
+            <?php if ($msg === 'groups') : ?><div class="notice notice-success is-dismissible"><p>Gruppi salvati.</p></div><?php endif; ?>
+            <?php if ($msg === 'noname') : ?><div class="notice notice-error is-dismissible"><p>Il nome non può essere vuoto.</p></div><?php endif; ?>
             <?php if ($msg === 'confirmed') : ?><div class="notice notice-success is-dismissible"><p>Persona confermata.</p></div><?php endif; ?>
             <?php if ($msg === 'rejected') : ?><div class="notice notice-success is-dismissible"><p>Persona rifiutata: è stata tolta dalla rubrica. Le sue note restano, con il nome che aveva scritto.</p></div><?php endif; ?>
             <?php if ($msg === 'invalid') : ?><div class="notice notice-error is-dismissible"><p>Inserisci nome e cognome e un indirizzo email valido.</p></div><?php endif; ?>
@@ -155,25 +161,7 @@ class Admin
             <?php $pending = array_filter($people, static fn ($c) => $c['pending']); if ($pending) : ?>
                 <h2>Da confermare</h2>
                 <p class="description" style="max-width:640px">Si sono aggiunte dal pannello sul sito con «Non sono in elenco». Intanto possono già scrivere: le loro note sono segnate «da confermare». Conferma chi conosci; rifiutando, la persona viene tolta dalla rubrica.</p>
-                <table class="wp-list-table widefat striped" style="max-width:760px;margin-bottom:20px">
-                    <thead><tr><th>Nome e cognome</th><th>Email</th><th style="width:220px"></th></tr></thead>
-                    <tbody>
-                    <?php foreach ($pending as $c) : ?>
-                        <tr>
-                            <td><strong><?php echo esc_html($c['name']); ?></strong></td>
-                            <td><a href="mailto:<?php echo esc_attr($c['email']); ?>"><?php echo esc_html($c['email']); ?></a></td>
-                            <td>
-                                <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="display:flex;gap:6px">
-                                    <?php wp_nonce_field('dcn_contact_confirm_' . $c['id']); ?>
-                                    <input type="hidden" name="action" value="dcn_contact_confirm"><input type="hidden" name="cid" value="<?php echo esc_attr($c['id']); ?>">
-                                    <button class="button button-primary" name="do" value="confirm">Conferma</button>
-                                    <button class="button button-link-delete" name="do" value="reject" onclick="return confirm('Rifiutare e togliere questa persona dalla rubrica?')">Rifiuta</button>
-                                </form>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
+                <?php self::people_table($pending, $admin, $used); ?>
                 <h2>Rubrica</h2>
             <?php endif; $people = array_filter($people, static fn ($c) => !$c['pending']); ?>
             <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:16px 0">
@@ -182,30 +170,139 @@ class Admin
                 <input type="text" name="name" class="regular-text" placeholder="Nome e cognome" maxlength="80" required>
                 <input type="email" name="email" class="regular-text" placeholder="Email" maxlength="120" required>
                 <button class="button button-primary">Aggiungi</button>
+                <?php if ($admin) : ?><div style="flex-basis:100%"><?php self::group_checks([]); ?></div><?php endif; ?>
             </form>
-            <table class="wp-list-table widefat striped" style="max-width:760px">
-                <thead><tr><th>Nome e cognome</th><th>Email</th><?php if ($admin) : ?><th style="width:110px"></th><?php endif; ?></tr></thead>
-                <tbody>
-                <?php if (!$people) : ?><tr><td colspan="<?php echo $admin ? 3 : 2; ?>">Nessuna persona aggiunta.</td></tr><?php endif; ?>
-                <?php foreach ($people as $c) : ?>
-                    <tr>
-                        <td><strong><?php echo esc_html($c['name']); ?></strong></td>
-                        <td><a href="mailto:<?php echo esc_attr($c['email']); ?>"><?php echo esc_html($c['email']); ?></a></td>
-                        <?php if ($admin) : ?><td>
-                            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" onsubmit="return confirm('Rimuovere questa persona dalla rubrica?')">
-                                <?php wp_nonce_field('dcn_contact_remove_' . $c['id']); ?>
-                                <input type="hidden" name="action" value="dcn_contact_remove"><input type="hidden" name="cid" value="<?php echo esc_attr($c['id']); ?>">
-                                <button class="button button-link-delete">Rimuovi</button>
-                            </form>
-                        </td><?php endif; ?>
-                    </tr>
-                <?php endforeach; ?>
-                </tbody>
-            </table>
-            <?php if (!$admin) : ?><p class="description">Solo un amministratore può rimuovere le persone dalla rubrica.</p><?php endif; ?>
+            <?php self::people_table($people, $admin, $used); ?>
+            <?php if (!$admin) : ?><p class="description">Solo un amministratore può modificare o eliminare le persone e i gruppi.</p><?php else : ?>
+                <h2 id="gruppi" style="margin-top:32px">Gruppi di lavoro</h2>
+                <p class="description" style="max-width:640px">Nome e colore dei gruppi del cliente (gli stessi delle Impostazioni). Per aggiungerne altri salva: si libera una nuova riga vuota. Rimuovendo un gruppo, le sue note restano ma senza colore di gruppo.</p>
+                <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+                    <?php wp_nonce_field('dcn_groups_save'); ?>
+                    <input type="hidden" name="action" value="dcn_groups_save">
+                    <?php self::groups_table(); ?>
+                    <p><button class="button button-primary">Salva i gruppi</button></p>
+                </form>
+            <?php endif; ?>
             <?php echo self::signature(); // statica ?>
         </div>
         <?php
+    }
+
+    /** Righe «nome e colore» dei gruppi, con una riga vuota in fondo per aggiungerne uno (Impostazioni e Persone esterne). */
+    private static function groups_table(): void
+    {
+        ?>
+                            <table class="dcn-groups" style="margin-top:8px;border-collapse:collapse">
+                                <?php $rows = Plugin::groups(); $rows[] = ['id' => '', 'name' => '', 'color' => '#7c6cf0'];
+                                foreach ($rows as $i => $g) : ?>
+                                    <tr>
+                                        <td style="padding:0 8px 6px 0"><input type="hidden" name="dcn_groups[<?php echo (int) $i; ?>][id]" value="<?php echo esc_attr($g['id']); ?>"><input type="text" name="dcn_groups[<?php echo (int) $i; ?>][name]" class="regular-text" style="width:220px" maxlength="40" placeholder="<?php echo $g['id'] === '' ? 'Nuovo gruppo (es. Regolatorio)' : ''; ?>" value="<?php echo esc_attr($g['name']); ?>"></td>
+                                        <td style="padding:0 8px 6px 0"><input type="color" name="dcn_groups[<?php echo (int) $i; ?>][color]" value="<?php echo esc_attr($g['color']); ?>" style="width:44px;height:30px;padding:0 2px"></td>
+                                        <td style="padding:0 0 6px"><?php if ($g['id'] !== '') : ?><label><input type="checkbox" name="dcn_groups[<?php echo (int) $i; ?>][remove]" value="1"> Rimuovi</label><?php endif; ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </table>
+        <?php
+    }
+
+    /** Tabella delle persone: gruppi, conferma (se in attesa) e, per l'amministratore, modifica ed eliminazione. */
+    private static function people_table(array $people, bool $admin, array $used): void
+    {
+        $post = esc_url(admin_url('admin-post.php'));
+        ?>
+        <table class="wp-list-table widefat striped" style="max-width:960px;margin-bottom:20px">
+            <thead><tr><th>Nome e cognome</th><th>Email</th><th>Gruppi</th><th style="width:300px"></th></tr></thead>
+            <tbody>
+            <?php if (!$people) : ?><tr><td colspan="4">Nessuna persona aggiunta.</td></tr><?php endif; ?>
+            <?php foreach ($people as $c) : $form = 'dcn-edit-' . $c['id']; $seen = $used[$c['id']] ?? []; ?>
+                <tr>
+                    <td><strong><?php echo esc_html($c['name']); ?></strong></td>
+                    <td><a href="mailto:<?php echo esc_attr($c['email']); ?>"><?php echo esc_html($c['email']); ?></a></td>
+                    <td><?php if ($c['groups']) {
+                        echo implode(' ', array_map([self::class, 'group_badge'], $c['groups'])); // già escapato
+                    } else {
+                        echo '<span class="description">A scelta sul sito</span>';
+                        echo $seen ? '<br><span class="description">Finora:</span>' . implode(' ', array_map([self::class, 'group_badge'], $seen)) : ''; // già escapato
+                    } ?></td>
+                    <td><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+                        <?php if ($c['pending']) : ?>
+                            <form method="post" action="<?php echo $post; ?>" style="display:flex;gap:6px">
+                                <?php wp_nonce_field('dcn_contact_confirm_' . $c['id'], '_wpnonce'); ?>
+                                <input type="hidden" name="action" value="dcn_contact_confirm"><input type="hidden" name="cid" value="<?php echo esc_attr($c['id']); ?>">
+                                <button class="button button-primary" name="do" value="confirm">Conferma</button>
+                                <button class="button button-link-delete" name="do" value="reject" onclick="return confirm('Rifiutare e togliere questa persona dalla rubrica?')">Rifiuta</button>
+                            </form>
+                        <?php endif; ?>
+                        <?php if ($admin) : ?>
+                            <button type="button" class="button" aria-expanded="false" aria-controls="<?php echo esc_attr($form); ?>" onclick="var r=document.getElementById('<?php echo esc_js($form); ?>');r.hidden=!r.hidden;this.setAttribute('aria-expanded',String(!r.hidden));if(!r.hidden)r.querySelector('input[name=name]').focus()">Modifica</button>
+                            <?php if (!$c['pending']) : ?>
+                                <form method="post" action="<?php echo $post; ?>" onsubmit="return confirm('Eliminare questa persona dalla rubrica? Le sue note restano, ma non potrà più scegliere il suo nome.')">
+                                    <?php wp_nonce_field('dcn_contact_remove_' . $c['id']); ?>
+                                    <input type="hidden" name="action" value="dcn_contact_remove"><input type="hidden" name="cid" value="<?php echo esc_attr($c['id']); ?>">
+                                    <button class="button button-link-delete">Elimina</button>
+                                </form>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </div></td>
+                </tr>
+                <?php if ($admin) : ?>
+                    <tr id="<?php echo esc_attr($form); ?>" hidden><td colspan="4">
+                        <form method="post" action="<?php echo $post; ?>" style="padding:6px 0 10px">
+                            <?php wp_nonce_field('dcn_contact_edit_' . $c['id']); ?>
+                            <input type="hidden" name="action" value="dcn_contact_edit"><input type="hidden" name="cid" value="<?php echo esc_attr($c['id']); ?>">
+                            <p style="margin-top:0"><label>Nome e cognome<br><input type="text" name="name" class="regular-text" maxlength="80" required value="<?php echo esc_attr($c['name']); ?>"></label></p>
+                            <?php self::group_checks($c['groups']); ?>
+                            <p class="description">Il nuovo nome compare anche nelle note già scritte; i gruppi valgono per quelle nuove. Con un solo gruppo non deve scegliere, con più gruppi sceglie tra quelli, senza gruppi sceglie tra tutti.</p>
+                            <p style="margin-bottom:0"><button class="button button-primary">Salva</button></p>
+                        </form>
+                    </td></tr>
+                <?php endif; ?>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+        <?php
+    }
+
+    /** Caselle dei gruppi di una persona. */
+    private static function group_checks(array $chosen): void
+    {
+        echo '<fieldset style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center"><legend style="float:left;margin-right:4px">Gruppi:</legend>';
+        foreach (Plugin::groups() as $g) {
+            echo '<label><input type="checkbox" name="groups[]" value="' . esc_attr($g['id']) . '"' . checked(in_array($g['id'], $chosen, true), true, false) . '>' . self::group_badge($g['id']) . '</label>';
+        }
+        echo '</fieldset>';
+    }
+
+    /** @return string[] gruppi spuntati nel modulo inviato */
+    private static function posted_groups(): array
+    {
+        return array_map('sanitize_key', array_filter((array) ($_POST['groups'] ?? []), 'is_string'));
+    }
+
+    /** Nome e gruppi di una persona (solo amministratore). */
+    public static function handle_contact_edit(): void
+    {
+        $id = sanitize_key((string) ($_POST['cid'] ?? ''));
+        if (!current_user_can('manage_options')) {
+            wp_die('Permesso negato.');
+        }
+        check_admin_referer('dcn_contact_edit_' . $id);
+        $name = mb_substr(trim(sanitize_text_field(wp_unslash((string) ($_POST['name'] ?? '')))), 0, 80);
+        $ok   = Plugin::update_contact($id, $name, self::posted_groups());
+        wp_safe_redirect(admin_url('admin.php?page=dcn-people&msg=' . ($ok ? 'saved' : 'noname')));
+        exit;
+    }
+
+    /** Nome e colore dei gruppi dalla pagina Persone esterne (solo amministratore). */
+    public static function handle_groups_save(): void
+    {
+        if (!current_user_can('manage_options')) {
+            wp_die('Permesso negato.');
+        }
+        check_admin_referer('dcn_groups_save');
+        update_option('dcn_groups', self::sanitize_groups(wp_unslash((array) ($_POST['dcn_groups'] ?? []))));
+        wp_safe_redirect(admin_url('admin.php?page=dcn-people&msg=groups#gruppi'));
+        exit;
     }
 
     public static function handle_contact_add(): void
@@ -218,7 +315,11 @@ class Admin
         $email = sanitize_email(wp_unslash((string) ($_POST['email'] ?? '')));
         $msg   = 'invalid';
         if ($name !== '' && is_email($email)) {
-            $msg = Plugin::add_contact($name, $email, true) ? 'added' : 'invalid';
+            $c   = Plugin::add_contact($name, $email, true);
+            $msg = $c ? 'added' : 'invalid';
+            if ($c && current_user_can('manage_options') && self::posted_groups()) {
+                Plugin::update_contact($c['id'], $name, self::posted_groups());
+            }
         }
         wp_safe_redirect(admin_url('admin.php?page=dcn-people&msg=' . $msg));
         exit;
@@ -292,16 +393,7 @@ class Admin
                         <th scope="row">Gruppi di lavoro</th>
                         <td>
                             <p class="description" style="margin-top:0">I gruppi del cliente (es. Marketing, Regolatorio, Medico): chi scrive una nota sceglie il suo gruppo e la puntina prende quel colore. Se c'è un solo gruppo (di base «Cliente») non si sceglie nulla. Lo stato si riconosce comunque: <em>in lavorazione</em> ha un anello bianco, <em>risolta</em> la spunta verde. Chi è loggato nel team non usa questi gruppi: scrive con il nome del team qui sotto.</p>
-                            <table class="dcn-groups" style="margin-top:8px;border-collapse:collapse">
-                                <?php $rows = Plugin::groups(); $rows[] = ['id' => '', 'name' => '', 'color' => '#7c6cf0'];
-                                foreach ($rows as $i => $g) : ?>
-                                    <tr>
-                                        <td style="padding:0 8px 6px 0"><input type="hidden" name="dcn_groups[<?php echo (int) $i; ?>][id]" value="<?php echo esc_attr($g['id']); ?>"><input type="text" name="dcn_groups[<?php echo (int) $i; ?>][name]" class="regular-text" style="width:220px" maxlength="40" placeholder="<?php echo $g['id'] === '' ? 'Nuovo gruppo (es. Regolatorio)' : ''; ?>" value="<?php echo esc_attr($g['name']); ?>"></td>
-                                        <td style="padding:0 8px 6px 0"><input type="color" name="dcn_groups[<?php echo (int) $i; ?>][color]" value="<?php echo esc_attr($g['color']); ?>" style="width:44px;height:30px;padding:0 2px"></td>
-                                        <td style="padding:0 0 6px"><?php if ($g['id'] !== '') : ?><label><input type="checkbox" name="dcn_groups[<?php echo (int) $i; ?>][remove]" value="1"> Rimuovi</label><?php endif; ?></td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            </table>
+                            <?php self::groups_table(); ?>
                             <p class="description">Per aggiungerne altri salva: si libera una nuova riga vuota. Se crei i gruppi del cliente, rimuovi «Cliente». Rimuovendo un gruppo, le sue note restano ma senza colore di gruppo; se li rimuovi tutti torna «Cliente».</p>
                         </td>
                     </tr>

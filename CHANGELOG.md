@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0 — 2026-12-23
+- **«Modifica» ed «Elimina nota» sono legate alla persona**, non più al browser: può farlo chi si è identificato in «Chi sei?» come la persona che ha scritto la nota, da qualunque computer; con un altro nome, anche sullo stesso browser, no. Per il team conta l'utente WordPress (e, come prima, il team può correggere tutti i testi). Per le note più vecchie, senza persona collegata, vale il nome dell'autore.
+- **Persone esterne in bacheca**: l'amministratore può modificare nome e gruppi di ogni persona, anche di quelle da confermare, ed eliminarla. Il nuovo nome compare anche nelle note e risposte già scritte.
+- **Gruppi della persona**: la tabella mostra i gruppi assegnati oppure, se non ce ne sono, quelli con cui ha scritto finora. Con un gruppo assegnato il pannello lo usa senza chiederlo; con più gruppi si sceglie tra quelli; senza gruppi si sceglie tra tutti, come prima.
+- **Gruppi di lavoro** modificabili anche dalla pagina Persone esterne (nome, colore, aggiunta e rimozione), oltre che dalle Impostazioni.
+- Chi si aggiunge dal sito con un'email già in rubrica non può più cambiare il nome di quella persona.
+
 ## 1.13.0 — 2026-12-23
 - **Elimina nota**: chi ha scritto una nota può eliminarla dal pannello, dallo stesso browser con cui l'ha scritta (come «Modifica»). Per confermare deve scrivere una parola scelta a caso; la nota sparisce per sempre, con lo screenshot e le proprie risposte. Si può fare solo finché la nota è aperta e se non ha risposto nessun altro. Vale anche per il team, che dal pannello elimina solo le proprie note; tutte le altre si eliminano dalla bacheca, come prima.
 - Quando è il plugin a rifiutare una richiesta (es. nota scritta da un altro) il pannello mostra il motivo vero invece di «la sessione potrebbe essere scaduta».
